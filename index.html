@@ -44,6 +44,10 @@
 
   <div id="bleBox">
     <button id="bleBtn" type="button">ESP32-C3に接続</button>
+    <div class="row" style="gap:8px">
+      <button id="lampOn" type="button" disabled>💡 つける</button>
+      <button id="lampOff" type="button" disabled>消す</button>
+    </div>
     <div class="hint">Android: Chrome ／ iPhone: Bluefy アプリで開いてください（iPhoneのSafariは非対応）。接続後に「監視開始」を押します。</div>
   </div>
 
@@ -118,8 +122,10 @@ function offsetNorth(p, meter) {
 
 // ====== BLE（ESP32-C3） ======
 const SERVICE_UUID = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
-const CHAR_UUID    = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
+const CHAR_UUID    = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";   // ESP→スマホ（通知）
+const WRITE_UUID   = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";   // スマホ→ESP（ランプ命令）
 let bleDevice = null, bleRetry = 0, bleUserStop = false;
+let writeChar = null;
 
 async function connectBle() {
   if (!navigator.bluetooth) {
@@ -139,6 +145,8 @@ async function openGatt() {
   const ch = await service.getCharacteristic(CHAR_UUID);
   ch.addEventListener("characteristicvaluechanged", onBleData);
   await ch.startNotifications();
+  writeChar = await service.getCharacteristic(WRITE_UUID);
+  $("lampOn").disabled = $("lampOff").disabled = false;
   $("bleState").textContent = "接続中: " + (bleDevice.name || "");
   log("BLE接続しました: " + bleDevice.name);
 }
@@ -147,6 +155,8 @@ async function openGatt() {
 function onBleDisconnected() {
   $("bleState").textContent = "切断";
   log("BLE切断されました");
+  writeChar = null;
+  $("lampOn").disabled = $("lampOff").disabled = true;
   if (bleUserStop || bleRetry >= 10) return;
   bleRetry++;
   setTimeout(async () => {
@@ -162,6 +172,17 @@ function onBleData(ev) {
   const [lat, lng, acc] = text.split(",").map(Number);
   if ([lat, lng].some(isNaN)) return;
   kick = { lat, lng, accuracy: acc || 10, timestamp: Date.now() };
+}
+
+// ランプ命令を送る（"1"=点灯 / "0"=消灯）
+async function sendLamp(v) {
+  if (!writeChar) return log("先にBLE接続してください");
+  try {
+    const data = new TextEncoder().encode(v);
+    if (writeChar.writeValueWithResponse) await writeChar.writeValueWithResponse(data);
+    else await writeChar.writeValue(data);
+    log(v === "1" ? "ランプ: つける" : "ランプ: 消す");
+  } catch (e) { log("送信失敗: " + e.message); }
 }
 
 // ====== 「離れた」ときに実行する処理（ここを自由に改造） ======
@@ -300,6 +321,8 @@ $("mode").onchange = () => {
 };
 $("demoDist").oninput = () => $("demoVal").textContent = $("demoDist").value;
 $("bleBtn").onclick = connectBle;
+$("lampOn").onclick  = () => sendLamp("1");
+$("lampOff").onclick = () => sendLamp("0");
 $("bannerClose").onclick = () => $("banner").style.display = "none";
 
 $("testBtn").onclick = async () => {
