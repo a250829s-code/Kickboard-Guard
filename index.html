@@ -34,6 +34,10 @@
   <div class="row"><span>Bluetooth</span><span id="bleState">未接続</span></div>
 </div>
 
+<div id="mapBox" class="card" hidden>
+  <iframe id="mapFrame" title="地図" allow="geolocation" style="width:100%;height:70vh;border:0;border-radius:8px"></iframe>
+</div>
+
 <div class="card">
   <label>キックボード位置の取得方法</label>
   <select id="mode">
@@ -149,12 +153,17 @@ async function openGatt() {
   $("lampOn").disabled = $("lampOff").disabled = false;
   $("bleState").textContent = "接続中: " + (bleDevice.name || "");
   log("BLE接続しました: " + bleDevice.name);
+  try {
+    $("mapBox").hidden = false;
+    if (!$("mapFrame").getAttribute("src")) $("mapFrame").src = "map/index.html";  // 初回だけ読み込む
+  } catch (e) { log("地図の表示に失敗: " + e.message); }
 }
 
 // 切断されたら数回だけ自動で再接続を試みる
 function onBleDisconnected() {
   $("bleState").textContent = "切断";
   log("BLE切断されました");
+  $("mapBox").hidden = true;
   writeChar = null;
   $("lampOn").disabled = $("lampOff").disabled = true;
   if (bleUserStop || bleRetry >= 10) return;
