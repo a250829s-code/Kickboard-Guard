@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>マップ</title>
+<meta name="claude:search" content="スマホのGPSで現在地を地図に表示し、目的地検索とルート案内、現在地を中心にした円形エリアから出ると警告するジオフェンシングを備えたWebマップの試作品。">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);
+--bg:#f6f7f9;--surface:#fff;--text:#1d2330;--sub:#667085;--accent:#1a73e8;--ok:#188038;--ng:#d93025;--line:#dde1e7;--grid:#e8ebef}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#14171c;--surface:#1f242c;--text:#e8eaed;--sub:#9aa3af;--accent:#8ab4f8;--ok:#81c995;--ng:#f28b82;--line:#343b46;--grid:#252b33}}
+:root[data-theme="dark"]{--bg:#14171c;--surface:#1f242c;--text:#e8eaed;--sub:#9aa3af;--accent:#8ab4f8;--ok:#81c995;--ng:#f28b82;--line:#343b46;--grid:#252b33}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;display:flex;flex-direction:column;overflow:hidden}
+header{flex-wrap:wrap;display:flex;align-items:center;gap:8px;padding:8px 12px;background:var(--surface);border-bottom:1px solid var(--line);font-size:14px}
+header b{flex:1}
+label{font-size:12px;color:var(--sub);display:flex;align-items:center;gap:4px}
+#map{flex:1;position:relative;overflow:hidden;touch-action:none;background:var(--grid);
+background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px);background-size:64px 64px}
+#tiles,#marks{position:absolute;inset:0}
+#tiles img{position:absolute;width:256px;height:256px}
+.pin{position:absolute;transform:translate(-50%,-100%);font-size:12px;text-align:center;pointer-events:none}
+.pin i{display:block;width:14px;height:14px;margin:0 auto;border-radius:50% 50% 50% 0;transform:rotate(-45deg);background:#d93025;border:2px solid #fff}
+.pin span{background:var(--surface);color:var(--text);padding:1px 5px;border-radius:6px;white-space:nowrap;box-shadow:0 1px 3px #0004}
+.pin.dest i{background:#188038}
+.me{position:absolute;width:16px;height:16px;margin:-8px 0 0 -8px;border-radius:50%;background:var(--accent);border:3px solid #fff;box-shadow:0 0 0 8px #1a73e833;pointer-events:none}
+.zoom{position:absolute;right:10px;top:10px;display:flex;flex-direction:column;gap:6px}
+.zoom button,#locate{width:40px;height:40px;border-radius:10px;border:1px solid var(--line);background:var(--surface);color:var(--text);font-size:20px}
+#locate{position:absolute;right:10px;bottom:10px;font-size:18px}
+#attr{position:absolute;left:4px;bottom:2px;font-size:10px;color:var(--sub);background:var(--surface);padding:0 4px;opacity:.8}
+#panel{background:var(--surface);border-top:1px solid var(--line);padding:12px 14px 14px;min-height:48px;max-height:48vh;overflow:auto}
+#status{font-size:13px;color:var(--sub)}
+#sb{position:relative;display:flex;gap:6px;padding:6px 10px;background:var(--surface);border-bottom:1px solid var(--line)}
+#sq{flex:1;min-width:0;padding:9px 10px;font-size:16px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--text)}
+#sgo{padding:0 14px;border-radius:10px;border:0;background:var(--accent);color:#fff;font-size:15px}
+#results{position:absolute;left:0;right:0;top:100%;z-index:30;background:var(--surface);border-bottom:1px solid var(--line);max-height:45vh;overflow:auto;box-shadow:0 4px 10px #0003}
+#results button{display:block;width:100%;text-align:left;padding:10px 12px;border:0;border-bottom:1px solid var(--line);background:transparent;color:var(--text);font-size:14px}
+#results div{padding:10px 12px;font-size:14px;color:var(--sub)}
+#route{border-bottom:1px solid var(--line);padding-bottom:8px;margin-bottom:8px}
+#rname{font-weight:600;font-size:14px;margin-bottom:6px}
+.row{display:flex;gap:6px;margin-top:6px}
+.row button{flex:1;padding:8px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--text);font-size:14px}
+.row button.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+#go{background:var(--ok)!important;color:#fff!important;border-color:var(--ok)!important;font-weight:600}
+#rinfo{font-size:14px;margin-top:8px}
+#fbanner{position:absolute;left:10px;top:10px;max-width:calc(100% - 70px);z-index:5;padding:8px 12px;border-radius:10px;font-size:14px;font-weight:600;color:#fff;box-shadow:0 2px 8px #0004;pointer-events:none}
+#fbanner.in{background:#188038}
+#fbanner.warn{background:#e8710a}
+#fbanner.ended{background:#b3261e}
+.hidden{display:none!important}
+</style>
+</head>
+<body>
+<header><b>📍 マップ</b><label><input type="checkbox" id="test"> テスト移動</label><label><input type="checkbox" id="fence"> ジオフェンシング</label></header>
+<div id="sb"><input id="sq" type="search" placeholder="目的地を検索（例：東京駅）" enterkeyhint="search"><button id="sgo">検索</button><div id="results" class="hidden"></div></div>
+<div id="map"><div id="fbanner" class="hidden"></div><div id="tiles"></div><div id="marks"></div>
+<div class="zoom"><button id="zin">＋</button><button id="zout">－</button></div>
+<button id="locate" aria-label="現在地へ">◎</button><div id="attr">© OpenStreetMap</div></div>
+<div id="panel"><div id="route" class="hidden"><div id="rname"></div>
+<div class="row" id="modes"><button data-m="foot-walking" class="on">🚶 徒歩</button><button data-m="cycling-regular">🚲 自転車</button><button data-m="driving-car">🚗 車</button></div>
+<div class="row"><button id="go">出発</button><button id="clr">消去</button></div><div id="rinfo"></div></div><div id="status">現在地を取得しています…</div></div>
+<script>
+const $=id=>document.getElementById(id);
+const map=$("map"),tiles=$("tiles"),marks=$("marks");
+let z=15,center={lat:35.6812,lng:139.7671},me=null,follow=true;
+const S=256;let tf=0,tl=0;
+const px=(lat,lng,zz=z)=>{const n=S*2**zz,r=lat*Math.PI/180;return{x:(lng+180)/360*n,y:(1-Math.log(Math.tan(r)+1/Math.cos(r))/Math.PI)/2*n}};
+const unpx=(x,y,zz=z)=>{const n=S*2**zz;const t=Math.PI*(1-2*y/n);return{lat:Math.atan(Math.sinh(t))*180/Math.PI,lng:x/n*360-180}};
+function dist(a,b,c,d){const R=6371000,t=Math.PI/180,dl=(c-a)*t,dn=(d-b)*t;const h=Math.sin(dl/2)**2+Math.cos(a*t)*Math.cos(c*t)*Math.sin(dn/2)**2;return 2*R*Math.asin(Math.sqrt(h))}
+function render(){
+ const W=map.clientWidth,H=map.clientHeight,c=px(center.lat,center.lng),L=c.x-W/2,T=c.y-H/2,n=2**z;
+ tiles.innerHTML="";
+ for(let tx=Math.floor(L/S);tx<=Math.floor((L+W)/S);tx++)for(let ty=Math.floor(T/S);ty<=Math.floor((T+H)/S);ty++){
+  if(ty<0||ty>=n)continue;const im=new Image();im.src=`https://tile.openstreetmap.org/${z}/${((tx%n)+n)%n}/${ty}.png`;
+  im.style.left=(tx*S-L)+"px";im.style.top=(ty*S-T)+"px";im.onload=()=>{tl++;$("attr").textContent="© OpenStreetMap"};im.onerror=()=>{tf++;im.remove();if(tf>=3&&!tl)$("attr").textContent="⚠ 地図画像を読み込めません（通信・ブロック設定を確認）"};tiles.appendChild(im)}
+ marks.innerHTML="";drawRoute(L,T);drawFence(L,T);
+ if(dest){const p=px(dest.lat,dest.lng),d=document.createElement("div");d.className="pin dest";d.style.left=(p.x-L)+"px";d.style.top=(p.y-T)+"px";d.innerHTML=`<span></span><i></i>`;d.firstChild.textContent=dest.name;marks.appendChild(d)}
+ if(me){const p=px(me.lat,me.lng),d=document.createElement("div");d.className="me";d.style.left=(p.x-L)+"px";d.style.top=(p.y-T)+"px";marks.appendChild(d)}
+}
+function setMe(lat,lng){me={lat,lng};if(follow)center={lat,lng};$("status").textContent="現在地を表示中";updateRoute();updateFence();render()}
+// 操作
+let drag=null,moved=false;
+map.addEventListener("pointerdown",e=>{if(e.target.closest("button"))return;drag={x:e.clientX,y:e.clientY,c:px(center.lat,center.lng)};moved=false;map.setPointerCapture(e.pointerId)});
+map.addEventListener("pointermove",e=>{if(!drag)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(Math.abs(dx)+Math.abs(dy)>6)moved=true;if(moved){follow=false;center=unpx(drag.c.x-dx,drag.c.y-dy);render()}});
+map.addEventListener("pointerup",e=>{if(drag&&!moved&&$("test").checked){const r=map.getBoundingClientRect(),c=px(center.lat,center.lng);const p=unpx(c.x-map.clientWidth/2+(e.clientX-r.left),c.y-map.clientHeight/2+(e.clientY-r.top));follow=false;setMe(p.lat,p.lng)}drag=null});
+$("zin").onclick=()=>{z=Math.min(19,z+1);render()};$("zout").onclick=()=>{z=Math.max(3,z-1);render()};
+$("locate").onclick=()=>{if(me){follow=true;center={...me};render()}};
+addEventListener("resize",render);
+// GPS
+function startGPS(){
+ if(!navigator.geolocation){gpsFail("この端末ではGPSが使えません");return}
+ try{navigator.geolocation.watchPosition(p=>{if($("test").checked)return;setMe(p.coords.latitude,p.coords.longitude)},
+  e=>gpsFail(e.code===1?"位置情報が許可されていません":"位置情報を取得できません"),{enableHighAccuracy:true,maximumAge:3000,timeout:15000})}catch(e){gpsFail("位置情報を使えません")}}
+function gpsFail(m){$("test").checked=true;$("status").textContent=m+"。「テスト移動」をオンにしたので、地図をタップするとその場所へ移動できます。"}
+
+// ===== 目的地検索・ルート =====
+const ORS_KEY="eyJvcmciOiI1YjNjZTM1OTc4NTExMTAwMDFjZjYyNDgiLCJpZCI6ImIwNWQ3ODk0Y2IyYTQxNWE4NzdmOGJjZGYyNTQ3NDY1IiwiaCI6Im11cm11cjY0In0="; // OpenRouteService のAPIキー
+let dest=null,mode="foot-walking",route=null;
+const fmtD=m=>m>=1000?(m/1000).toFixed(1)+"km":Math.round(m)+"m";
+const fmtT=s=>{const m=Math.max(1,Math.round(s/60));return m>=60?Math.floor(m/60)+"時間"+(m%60)+"分":m+"分"};
+const info=t=>{$("rinfo").innerHTML=t};
+async function search(){
+ const q=$("sq").value.trim();if(!q)return;
+ const box=$("results");box.innerHTML="<div>検索中…</div>";box.classList.remove("hidden");
+ try{
+  const r=await fetch("https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&accept-language=ja&q="+encodeURIComponent(q));
+  const a=await r.json();box.innerHTML="";
+  if(!a.length){box.innerHTML="<div>見つかりませんでした</div>";return}
+  a.forEach(x=>{const b=document.createElement("button");b.textContent=x.display_name;b.onclick=()=>pick(x);box.appendChild(b)});
+ }catch(e){box.innerHTML="<div>検索に失敗しました</div>"}}
+function pick(x){
+ dest={lat:+x.lat,lng:+x.lon,name:x.name||x.display_name.split(",")[0]};route=null;
+ $("results").classList.add("hidden");$("sq").blur();
+ $("rname").textContent="📍 "+x.display_name;$("route").classList.remove("hidden");
+ info("移動手段を選んで「出発」を押してください");
+ follow=false;center={lat:dest.lat,lng:dest.lng};z=16;render()}
+async function depart(){
+ if(!dest)return;
+ if(!ORS_KEY){info("⚠ APIキーが未設定です。ORS_KEY に OpenRouteService のキーを入れてください");return}
+ if(!me){info("現在地がまだ取得できていません");return}
+ info("ルートを計算中…");
+ try{
+  const r=await fetch(`https://api.heigit.org/openrouteservice/v2/directions/${mode}/geojson`,{method:"POST",
+   headers:{"Content-Type":"application/json",Authorization:ORS_KEY},
+   body:JSON.stringify({coordinates:[[me.lng,me.lat],[dest.lng,dest.lat]],instructions:false})});
+  if(r.status===429||r.status===403)throw new Error("HTTP "+r.status+"：キー不正、または1日/1分の上限超過");if(!r.ok)throw new Error("HTTP "+r.status);
+  const f=(await r.json()).features[0];
+  const pts=f.geometry.coordinates.map(c=>[c[1],c[0]]);
+  const cum=[0];for(let i=1;i<pts.length;i++)cum.push(cum[i-1]+dist(pts[i-1][0],pts[i-1][1],pts[i][0],pts[i][1]));
+  route={pts,cum,total:cum[cum.length-1],dur:f.properties.summary.duration};
+  fit();updateRoute();
+ }catch(e){info("⚠ ルートを取得できませんでした（"+e.message+"）。キー、距離（遠すぎないか）、道のある場所かを確認してください")}}
+function fit(){
+ let a=90,b=-90,c=180,d=-180;
+ route.pts.forEach(p=>{a=Math.min(a,p[0]);b=Math.max(b,p[0]);c=Math.min(c,p[1]);d=Math.max(d,p[1])});
+ const W=map.clientWidth-60,H=map.clientHeight-60;
+ for(z=18;z>3;z--){const p1=px(b,c),p2=px(a,d);if(p2.x-p1.x<W&&p2.y-p1.y<H)break}
+ center={lat:(a+b)/2,lng:(c+d)/2};follow=false;render()}
+function updateRoute(){
+ if(!route||!me||!dest)return;
+ if(dist(me.lat,me.lng,dest.lat,dest.lng)<30){info("🎉 目的地に到着しました");return}
+ let bi=0,bd=1e12;
+ route.pts.forEach((p,i)=>{const d=dist(me.lat,me.lng,p[0],p[1]);if(d<bd){bd=d;bi=i}});
+ const rem=route.total-route.cum[bi]+bd,t=route.dur*Math.min(1,rem/route.total);
+ info(`残り <b>${fmtD(rem)}</b>・約<b>${fmtT(t)}</b>（全体 ${fmtD(route.total)}）`+(bd>60?"<br>⚠ ルートから外れています。「出発」で再計算できます":""))}
+function drawRoute(L,T){
+ if(!route)return;
+ const s=route.pts.map(p=>{const q=px(p[0],p[1]);return (q.x-L).toFixed(1)+","+(q.y-T).toFixed(1)}).join(" ");
+ marks.insertAdjacentHTML("beforeend",`<svg style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none"><polyline points="${s}" fill="none" stroke="#1a73e8" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" opacity=".85"/></svg>`)}
+$("sgo").onclick=search;
+$("sq").addEventListener("keydown",e=>{if(e.key==="Enter")search()});
+$("go").onclick=depart;
+$("clr").onclick=()=>{dest=null;route=null;$("route").classList.add("hidden");render()};
+$("modes").onclick=e=>{const b=e.target.closest("button");if(!b)return;mode=b.dataset.m;[...$("modes").children].forEach(x=>x.classList.toggle("on",x===b))};
+
+// ===== ジオフェンシング（プロトタイプ） =====
+const FENCE_R=100,FENCE_WARN=20; // 半径(m) / 縁から何m手前で警告するか
+let fence=null,fstate="off",wl=null;
+function banner(t,cls){const b=$("fbanner");b.textContent=t;b.className=cls;}
+function notify(title,body){
+ try{navigator.vibrate&&navigator.vibrate([300,100,300])}catch(e){}
+ try{
+  if(!("Notification" in window)||Notification.permission!=="granted")return;
+  new Notification(title,{body,tag:"geofence"})
+ }catch(e){}}
+async function fenceOn(){
+ if(!me){$("fence").checked=false;banner("現在地がまだ取得できていません","warn");setTimeout(()=>{if(!fence)$("fbanner").className="hidden"},2500);return}
+ try{if("Notification" in window&&Notification.permission==="default")Notification.requestPermission()}catch(e){}
+ fence={lat:me.lat,lng:me.lng};fstate="in";
+ z=Math.max(z,17);center={lat:me.lat,lng:me.lng};
+ try{if(navigator.wakeLock)wl=await navigator.wakeLock.request("screen")}catch(e){}
+ updateFence();render()}
+function fenceOff(){
+ fence=null;fstate="off";$("fbanner").className="hidden";
+ try{wl&&wl.release();wl=null}catch(e){}
+ render()}
+function updateFence(){
+ if(!fence||!me||fstate==="ended")return;
+ const d=dist(me.lat,me.lng,fence.lat,fence.lng),left=FENCE_R-d;
+ if(d>FENCE_R){fstate="ended";banner("🛴 キックボードの運転を終了しました","ended");notify("運転終了","キックボードの運転を終了しました");try{wl&&wl.release();wl=null}catch(e){}return}
+ const w=`⚠ エリアから出ないでください（縁まで約${Math.round(Math.max(left,0))}m）`;
+ if(left<=FENCE_WARN){if(fstate!=="warn"){fstate="warn";notify("エリアから出ないでください","エリアの縁まで残り約"+Math.round(left)+"m")}banner(w,"warn")}
+ else if(fstate==="warn"&&left<=FENCE_WARN+5){banner(w,"warn")}
+ else{fstate="in";banner(`🟢 エリア内（縁まで約${Math.round(left)}m）`,"in")}}
+function drawFence(L,T){
+ if(!fence)return;
+ const c=px(fence.lat,fence.lng),mpp=156543.03392*Math.cos(fence.lat*Math.PI/180)/2**z,r=FENCE_R/mpp,rw=(FENCE_R-FENCE_WARN)/mpp,x=(c.x-L).toFixed(1),y=(c.y-T).toFixed(1);
+ marks.insertAdjacentHTML("beforeend",`<svg style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none"><circle cx="${x}" cy="${y}" r="${r}" fill="rgba(217,48,37,.07)" stroke="#d93025" stroke-width="4"/><circle cx="${x}" cy="${y}" r="${rw}" fill="none" stroke="#f9ab00" stroke-width="2" stroke-dasharray="6 6"/><circle cx="${x}" cy="${y}" r="4" fill="#d93025"/></svg>`)}
+$("fence").onchange=()=>$("fence").checked?fenceOn():fenceOff();
+document.addEventListener("visibilitychange",async()=>{if(document.visibilityState==="visible"&&fence&&fstate!=="ended"&&navigator.wakeLock){try{wl=await navigator.wakeLock.request("screen")}catch(e){}}});
+
+render();startGPS();
+</script>
+</body>
+</html>
